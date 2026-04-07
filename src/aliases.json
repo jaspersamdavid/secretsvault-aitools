@@ -1,0 +1,25 @@
+{
+  "OPENAI_API_KEY": {
+    "aliases": [
+      "chatgpt",
+      "gpt",
+      "oai",
+      "openai"
+    ],
+    "added": "2026-04-05"
+  },
+  "SUPABASE_KEY": {
+    "aliases": [
+      "supa",
+      "supabase"
+    ],
+    "added": "2026-04-05"
+  },
+  "NVIDIA_NIM_API_KEY": {
+    "aliases": [
+      "nim",
+      "nvidia"
+    ],
+    "added": "2026-04-05"
+  }
+}
