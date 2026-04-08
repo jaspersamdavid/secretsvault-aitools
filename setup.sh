@@ -82,6 +82,22 @@ check_keychain() {
     else
         warn "OS keychain not available. You may need to enter passphrases manually."
     fi
+
+    # Configure GPG agent cache timeout (10 minutes)
+    info "Configuring GPG agent cache..."
+    local gpg_agent_conf="$HOME/.gnupg/gpg-agent.conf"
+    mkdir -p "$HOME/.gnupg"
+    chmod 700 "$HOME/.gnupg"
+    if ! grep -q "default-cache-ttl" "$gpg_agent_conf" 2>/dev/null; then
+        printf 'default-cache-ttl 600\n' >> "$gpg_agent_conf"
+        printf 'max-cache-ttl 7200\n' >> "$gpg_agent_conf"
+    fi
+    # Allow loopback pinentry for non-interactive passphrase seeding
+    if ! grep -q "allow-loopback-pinentry" "$gpg_agent_conf" 2>/dev/null; then
+        printf 'allow-loopback-pinentry\n' >> "$gpg_agent_conf"
+    fi
+    gpgconf --kill gpg-agent 2>/dev/null || true
+    success "GPG agent configured (10 min cache, loopback pinentry)."
 }
 
 # ---------- Step 3: Install thefuzz ----------

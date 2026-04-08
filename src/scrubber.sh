@@ -8,6 +8,9 @@
 # Scrub mode:  replaces key values with [REDACTED], writes to stdout
 # Check mode:  silent, exits 0 if no keys found in input, exits 1 if keys detected
 
+# MUST NOT use set -e — scrubber must never block, even on errors
+set +e
+
 VAULT_PATH="$HOME/.claude-vault/keys.gpg"
 KEYSTORE_SCRIPT="$HOME/.claude-vault/src/keystore.sh"
 CHECK_MODE=0
@@ -38,11 +41,11 @@ if [ ! -f "$KEYSTORE_SCRIPT" ]; then
         exit 0
     fi
 fi
-source "$KEYSTORE_SCRIPT"
+source "$KEYSTORE_SCRIPT" 2>/dev/null
+set +e
 
-# Retrieve passphrase from OS keychain; on failure, pass through / exit clean
-PASSPHRASE="$(keystore_retrieve 2>/dev/null)"
-if [ $? -ne 0 ] || [ -z "$PASSPHRASE" ]; then
+# Ensure GPG agent has passphrase cached; on failure, pass through / exit clean
+if ! keystore_ensure_gpg_cache 2>/dev/null; then
     if [ "$CHECK_MODE" -eq 1 ]; then
         cat > /dev/null
         exit 0
@@ -52,11 +55,10 @@ if [ $? -ne 0 ] || [ -z "$PASSPHRASE" ]; then
     fi
 fi
 
-# Decrypt vault to get values; on failure, pass through / exit clean
-DECRYPTED=$(printf '%s' "$PASSPHRASE" | gpg -d --quiet --batch --passphrase-fd 0 "$VAULT_PATH" 2>/dev/null)
+# Decrypt vault to get values (GPG agent provides passphrase from memory)
+# Use --pinentry-mode error so GPG NEVER shows a popup
+DECRYPTED=$(gpg -d --quiet --batch --pinentry-mode error "$VAULT_PATH" 2>/dev/null)
 if [ $? -ne 0 ] || [ -z "$DECRYPTED" ]; then
-    # Clear passphrase from memory
-    PASSPHRASE=""
     if [ "$CHECK_MODE" -eq 1 ]; then
         cat > /dev/null
         exit 0
@@ -65,9 +67,6 @@ if [ $? -ne 0 ] || [ -z "$DECRYPTED" ]; then
         exit 0
     fi
 fi
-
-# Clear passphrase from memory
-PASSPHRASE=""
 
 # Collect all non-empty values, sorted by length descending
 VALUES=()

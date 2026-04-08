@@ -57,25 +57,54 @@ _make_temp() {
     printf '%s' "$tmpfile"
 }
 
-# Encrypt a plaintext KEY=VALUE file into the vault (auto-retrieves passphrase from keychain)
+# Encrypt a plaintext KEY=VALUE file into the vault
+# Retrieves passphrase from OS keychain and passes it explicitly to GPG.
+# Pinentry is NEVER used — only Touch ID / system password.
 _encrypt_file() {
     local input="$1"
     local passphrase
-    passphrase="$(keystore_retrieve)" || {
-        _err "Failed to retrieve passphrase from system keychain."
-        return 1
-    }
-    printf '%s' "$passphrase" | gpg --symmetric --cipher-algo AES256 --batch --yes --passphrase-fd 0 -o "$VAULT_FILE" "$input"
+    # Try GPG agent first (no prompt), fall back to OS keychain (Touch ID once)
+    if gpg -d --quiet --batch --pinentry-mode error "$VAULT_FILE" >/dev/null 2>&1; then
+        # Agent has it cached — encrypt using agent
+        gpg --symmetric --cipher-algo AES256 --batch --yes \
+            --pinentry-mode error -o "$VAULT_FILE" "$input"
+    else
+        # Agent doesn't have it — get from keychain (Touch ID) and pass explicitly
+        passphrase="$(_keystore_retrieve_from_os)" || {
+            _err "Failed to authenticate. Check Touch ID / system password."
+            return 1
+        }
+        printf '%s' "$passphrase" | gpg --symmetric --cipher-algo AES256 --batch --yes \
+            --pinentry-mode loopback --passphrase-fd 0 -o "$VAULT_FILE" "$input"
+        # Seed GPG agent for future calls
+        _seed_gpg_agent "$passphrase"
+        passphrase=""
+    fi
 }
 
-# Decrypt vault to stdout as KEY=VALUE lines (auto-retrieves passphrase from keychain)
+# Decrypt vault to stdout as KEY=VALUE lines
+# Uses GPG agent if cached, otherwise retrieves from OS keychain (Touch ID once).
+# Pinentry popup is NEVER triggered.
 _decrypt_to_stdout() {
+    # Try GPG agent first (no prompt if cached)
+    local output
+    if output="$(gpg -d --quiet --batch --pinentry-mode error "$VAULT_FILE" 2>/dev/null)"; then
+        printf '%s' "$output"
+        return 0
+    fi
+
+    # Agent doesn't have it — get from keychain (Touch ID) and decrypt explicitly
     local passphrase
-    passphrase="$(keystore_retrieve)" || {
-        _err "Failed to retrieve passphrase from system keychain."
+    passphrase="$(_keystore_retrieve_from_os)" || {
+        _err "Failed to authenticate. Check Touch ID / system password."
         return 1
     }
-    printf '%s' "$passphrase" | gpg -d --quiet --batch --passphrase-fd 0 "$VAULT_FILE" 2>/dev/null
+    output="$(printf '%s' "$passphrase" | gpg -d --quiet --batch \
+        --pinentry-mode loopback --passphrase-fd 0 "$VAULT_FILE" 2>/dev/null)"
+    # Seed GPG agent for future calls
+    _seed_gpg_agent "$passphrase"
+    passphrase=""
+    printf '%s' "$output"
 }
 
 # ─── Public Functions ───────────────────────────────────────────────────────
@@ -108,13 +137,16 @@ vault_encrypt() {
     fi
 
     # Ensure passphrase exists in keychain
-    if ! keystore_retrieve >/dev/null 2>&1; then
-        local passphrase
+    local passphrase
+    if ! passphrase="$(_keystore_retrieve_from_os 2>/dev/null)"; then
         passphrase="$(keystore_generate)"
         keystore_store "$passphrase"
     fi
 
-    _encrypt_file "$input_file"
+    # Direct encrypt for initial setup (GPG agent may not have cache yet)
+    printf '%s' "$passphrase" | gpg --symmetric --cipher-algo AES256 --batch --yes --passphrase-fd 0 -o "$VAULT_FILE" "$input_file"
+    _seed_gpg_agent "$passphrase"
+    passphrase=""
     _info "Vault encrypted successfully at $VAULT_FILE"
 }
 
@@ -416,8 +448,12 @@ vault_setup_secure() {
         return 1
     }
 
-    # Encrypt (will auto-retrieve passphrase from keychain)
-    _encrypt_file "$tmpfile"
+    # Initial encrypt — no vault exists yet so GPG agent has nothing cached.
+    # Use passphrase directly via fd, then seed GPG agent for future calls.
+    printf '%s' "$passphrase" | gpg --symmetric --cipher-algo AES256 --batch --yes --passphrase-fd 0 -o "$VAULT_FILE" "$tmpfile"
+    # Seed GPG agent so subsequent operations don't need Keychain
+    _seed_gpg_agent "$passphrase"
+    passphrase=""
     _secure_delete "$tmpfile"
     trap - EXIT
 

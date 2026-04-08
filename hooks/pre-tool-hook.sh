@@ -5,6 +5,9 @@
 # Invoked by Claude Code before every Bash tool use:
 #   bash ~/.claude-vault/hooks/pre-tool-hook.sh
 
+# MUST NOT use set -e — hooks must never block, even on errors
+set +e
+
 VAULT_PATH="$HOME/.claude-vault/keys.gpg"
 KEYSTORE_SCRIPT="$HOME/.claude-vault/src/keystore.sh"
 
@@ -13,24 +16,23 @@ if [ ! -f "$VAULT_PATH" ]; then
     exit 0
 fi
 
-# Source keystore for passphrase retrieval
+# Source keystore for GPG agent cache management; on failure, exit silently
 if [ ! -f "$KEYSTORE_SCRIPT" ]; then
     exit 0
 fi
-source "$KEYSTORE_SCRIPT"
+source "$KEYSTORE_SCRIPT" 2>/dev/null
+set +e
 
-# Retrieve passphrase from OS keychain
-PASSPHRASE="$(keystore_retrieve 2>/dev/null)" || exit 0
+# Ensure GPG agent has the passphrase cached (Touch ID on first call only)
+keystore_ensure_gpg_cache 2>/dev/null || exit 0
 
 # Decrypt and export each key
+# Use --pinentry-mode error so GPG NEVER shows a popup (agent provides passphrase)
 while IFS='=' read -r key value; do
     # Skip empty lines and comments
     [[ -z "$key" || "$key" == \#* ]] && continue
     export "$key"="$value"
-done < <(printf '%s' "$PASSPHRASE" | gpg -d --quiet --batch --passphrase-fd 0 "$VAULT_PATH" 2>/dev/null)
-
-# Clear passphrase from memory
-PASSPHRASE=""
+done < <(gpg -d --quiet --batch --pinentry-mode error "$VAULT_PATH" 2>/dev/null)
 
 # Exit 0 even if GPG fails (don't block the user's command)
 exit 0

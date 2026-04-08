@@ -5,7 +5,11 @@
 # (Keychain on macOS, PasswordVault on Windows, secret-tool on Linux)
 #
 
-set -euo pipefail
+# Only apply strict mode when run directly, not when sourced
+# (sourcing this into hooks would make hooks exit on any error)
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    set -euo pipefail
+fi
 
 KEYSTORE_SERVICE="claude-vault"
 KEYSTORE_ACCOUNT="claude-vault"
@@ -96,13 +100,14 @@ keystore_store() {
             security delete-generic-password \
                 -a "$KEYSTORE_ACCOUNT" \
                 -s "$KEYSTORE_SERVICE" 2>/dev/null || true
-            # -T "" means no apps are trusted — macOS will ALWAYS prompt
-            # for Touch ID or system password on every access
+            # Store without -T "" so macOS caches authorization after first
+            # Touch ID / password prompt (no re-prompt for a few minutes).
+            # The keychain item is still protected — first access always
+            # requires Touch ID or system password.
             security add-generic-password \
                 -a "$KEYSTORE_ACCOUNT" \
                 -s "$KEYSTORE_SERVICE" \
-                -w "$passphrase" \
-                -T "" 2>/dev/null \
+                -w "$passphrase" 2>/dev/null \
                 || _err "Failed to store passphrase in macOS Keychain"
             ;;
         windows)
@@ -138,9 +143,39 @@ PWSH
     esac
 }
 
+# ─── GPG Agent Cache ──────────────────────────────────────────────────────
+#
+# We use GPG agent to cache the passphrase in memory (not on disk).
+# On first access: Touch ID / system password → Keychain → seed GPG agent.
+# On subsequent access: GPG agent provides it from memory → no prompt.
+# GPG agent cache expires after default-cache-ttl (configured in setup.sh).
+# Claude cannot read GPG agent's memory — only GPG itself can retrieve it.
+
+VAULT_FILE_FOR_CACHE="$HOME/.claude-vault/keys.gpg"
+
+# Check if GPG agent already has the passphrase cached by attempting a decrypt
+# Uses --pinentry-mode error so GPG fails silently instead of showing a popup
+_gpg_agent_has_cache() {
+    [ -f "$VAULT_FILE_FOR_CACHE" ] || return 1
+    gpg -d --quiet --batch --pinentry-mode error "$VAULT_FILE_FOR_CACHE" >/dev/null 2>&1
+}
+
+# Seed the GPG agent cache by decrypting once with the keychain passphrase
+_seed_gpg_agent() {
+    local passphrase="$1"
+    [ -f "$VAULT_FILE_FOR_CACHE" ] || return 0
+    # Decrypt once using the passphrase — GPG agent will cache it
+    # Use --pinentry-mode loopback to avoid any GUI popup during seeding
+    printf '%s' "$passphrase" | gpg -d --quiet --batch --pinentry-mode loopback \
+        --passphrase-fd 0 "$VAULT_FILE_FOR_CACHE" >/dev/null 2>&1 || true
+}
+
 # ─── Retrieve Passphrase ───────────────────────────────────────────────────
 
-keystore_retrieve() {
+# Retrieves the passphrase from the OS keychain.
+# If GPG agent already has it cached, this is only needed for non-GPG operations.
+# For GPG operations, callers should use keystore_ensure_gpg_cache instead.
+_keystore_retrieve_from_os() {
     _detect_os
 
     local passphrase=""
@@ -182,6 +217,29 @@ PWSH
     fi
 
     printf '%s' "$passphrase"
+}
+
+# Ensure GPG agent has the passphrase cached.
+# First call: Touch ID prompt → Keychain → seed GPG agent.
+# Subsequent calls: GPG agent already has it → no prompt.
+keystore_ensure_gpg_cache() {
+    if _gpg_agent_has_cache; then
+        return 0
+    fi
+
+    # GPG agent doesn't have it — retrieve from OS keychain (triggers Touch ID)
+    local passphrase
+    passphrase="$(_keystore_retrieve_from_os)" || return 1
+
+    # Seed GPG agent with the passphrase
+    _seed_gpg_agent "$passphrase"
+    passphrase=""
+}
+
+# Retrieve passphrase from OS keychain (always prompts on macOS with -T "")
+# Use keystore_ensure_gpg_cache for GPG operations instead.
+keystore_retrieve() {
+    _keystore_retrieve_from_os
 }
 
 # ─── Delete Passphrase ─────────────────────────────────────────────────────

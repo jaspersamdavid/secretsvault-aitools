@@ -8,6 +8,9 @@
 # Reads command stdout from stdin, replaces any vault key values with
 # [REDACTED], and writes the scrubbed output to stdout.
 
+# MUST NOT use set -e — hooks must never block, even on errors
+set +e
+
 VAULT_PATH="$HOME/.claude-vault/keys.gpg"
 KEYSTORE_SCRIPT="$HOME/.claude-vault/src/keystore.sh"
 
@@ -17,31 +20,27 @@ if [ ! -f "$VAULT_PATH" ]; then
     exit 0
 fi
 
-# Source keystore for passphrase retrieval; on failure, pass through
+# Source keystore for GPG agent cache management; on failure, pass through
 if [ ! -f "$KEYSTORE_SCRIPT" ]; then
     cat
     exit 0
 fi
-source "$KEYSTORE_SCRIPT"
+source "$KEYSTORE_SCRIPT" 2>/dev/null
+set +e
 
-# Retrieve passphrase from OS keychain; on failure, pass through
-PASSPHRASE="$(keystore_retrieve 2>/dev/null)"
-if [ $? -ne 0 ] || [ -z "$PASSPHRASE" ]; then
+# Ensure GPG agent has passphrase cached; on failure, pass through
+if ! keystore_ensure_gpg_cache 2>/dev/null; then
     cat
     exit 0
 fi
 
-# Decrypt vault to get values; on failure, pass through unchanged
-DECRYPTED=$(printf '%s' "$PASSPHRASE" | gpg -d --quiet --batch --passphrase-fd 0 "$VAULT_PATH" 2>/dev/null)
+# Decrypt vault to get values (GPG agent provides passphrase from memory)
+# Use --pinentry-mode error so GPG NEVER shows a popup
+DECRYPTED=$(gpg -d --quiet --batch --pinentry-mode error "$VAULT_PATH" 2>/dev/null)
 if [ $? -ne 0 ] || [ -z "$DECRYPTED" ]; then
-    # Clear passphrase from memory
-    PASSPHRASE=""
     cat
     exit 0
 fi
-
-# Clear passphrase from memory
-PASSPHRASE=""
 
 # Collect all non-empty values, sorted by length descending
 # (longest first prevents partial-match replacement bugs)

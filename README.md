@@ -198,9 +198,31 @@ secretsvault-aitools/
 
 ## Requirements
 
-- **GPG** (gnupg) — `brew install gnupg` / `apt install gnupg`
-- **Python 3** — for parser and fuzzy matching
-- **thefuzz** (optional) — for fuzzy alias matching (`pip install thefuzz`)
+### macOS
+```bash
+brew install gnupg python3
+pip3 install thefuzz  # optional, for fuzzy alias matching
+```
+
+### Windows (WSL recommended)
+```bash
+sudo apt update && sudo apt install gnupg python3 python3-pip
+pip3 install thefuzz  # optional
+```
+Windows PasswordVault is used for credential storage (accessed via PowerShell).
+
+### Linux (Ubuntu/Debian)
+```bash
+sudo apt install gnupg python3 python3-pip libsecret-tools
+pip3 install thefuzz  # optional
+```
+GNOME Keyring (`secret-tool`) is used for credential storage.
+
+### Linux (Fedora/RHEL)
+```bash
+sudo dnf install gnupg2 python3 python3-pip libsecret
+pip3 install thefuzz  # optional
+```
 
 ## License
 

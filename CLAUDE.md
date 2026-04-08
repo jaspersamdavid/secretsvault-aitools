@@ -34,6 +34,9 @@ secretsvault-aitools/
 - `setup-secure` command parses + encrypts in one step — AI never sees raw values
 - Post-hook scrubs any leaked values from command output (longest-first replacement)
 - AI only ever sees key names, never values
+- All GPG calls use `--pinentry-mode error` or `--pinentry-mode loopback` — pinentry popup is never triggered
+- Passphrase flows: OS Keychain → hook process → GPG stdin. Never exposed to AI context
+- Hooks use `set +e` and never source `set -euo pipefail` from keystore.sh (fault-tolerant)
 
 ## Coding Conventions
 
