@@ -92,11 +92,17 @@ keystore_store() {
 
     case "$KEYSTORE_OS" in
         macos)
+            # Delete existing entry first (if any) to allow re-creation
+            security delete-generic-password \
+                -a "$KEYSTORE_ACCOUNT" \
+                -s "$KEYSTORE_SERVICE" 2>/dev/null || true
+            # -T "" means no apps are trusted — macOS will ALWAYS prompt
+            # for Touch ID or system password on every access
             security add-generic-password \
                 -a "$KEYSTORE_ACCOUNT" \
                 -s "$KEYSTORE_SERVICE" \
                 -w "$passphrase" \
-                -U 2>/dev/null \
+                -T "" 2>/dev/null \
                 || _err "Failed to store passphrase in macOS Keychain"
             ;;
         windows)
